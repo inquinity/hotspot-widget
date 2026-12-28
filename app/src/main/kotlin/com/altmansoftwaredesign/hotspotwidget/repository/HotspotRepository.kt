@@ -3,10 +3,16 @@ package com.altmansoftwaredesign.hotspotwidget.repository
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
 import android.util.Log
 import com.altmansoftwaredesign.hotspotwidget.model.HotspotState
+import com.altmansoftwaredesign.hotspotwidget.model.ToggleResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.seconds
@@ -17,6 +23,7 @@ import kotlin.time.Duration.Companion.seconds
  * Android exposes no public API for a non-system app to toggle tethering, so we
  * drive the hidden TetheringManager via reflection. start/stopTethering require
  * WRITE_SETTINGS (which the user grants once) or the system-only TETHER_PRIVILEGED.
+ * Android 16+ accepts only TETHER_PRIVILEGED, so it refuses this app there.
  * This is inherently fragile — the hidden signatures may change in future Android
  * releases — hence the suppressed reflection/spell-check warnings.
  *
@@ -50,30 +57,63 @@ class HotspotRepository(context: Context) {
         } catch (e: Exception) {
             // Unknown, NOT off. Reporting "off" here would be a confident lie the
             // moment the hidden API changes under us.
-            Log.w("HotspotRepo", "Could not read hotspot state", e)
+            Log.w(TAG, "Could not read hotspot state", e)
             HotspotState(isEnabled = null)
         }
     }
 
-    suspend fun enableHotspot(): Boolean {
-        return try {
-            startWifiTethering()
-            delay(1.seconds)
-            true
+    /** Turns the hotspot on or off and reports whether Android actually did it. */
+    suspend fun setHotspot(enable: Boolean): ToggleResult {
+        val result = try {
+            if (enable) enableHotspot() else disableHotspot()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.w("HotspotRepo", "enableHotspot failed", e)
-            false
+            Log.w(TAG, "Changing the hotspot failed", e)
+            val cause = (e as? InvocationTargetException)?.targetException ?: e
+            if (cause is SecurityException) ToggleResult.REFUSED else ToggleResult.FAILED
+        }
+        // The hotspot may have reached the requested state some other way.
+        return if (result != ToggleResult.DONE && getHotspotState().isEnabled == enable) {
+            ToggleResult.DONE
+        } else {
+            result
         }
     }
 
-    suspend fun disableHotspot(): Boolean {
-        return try {
-            stopWifiTethering()
+    private suspend fun enableHotspot(): ToggleResult {
+        val outcome = CompletableDeferred<Int>()
+        startWifiTethering(outcome)
+        val error = withTimeoutOrNull(START_TIMEOUT) { outcome.await() }
+        if (error == TETHER_ERROR_NO_ERROR) {
             delay(1.seconds)
-            true
-        } catch (e: Exception) {
-            Log.w("HotspotRepo", "disableHotspot failed", e)
-            false
+            return ToggleResult.DONE
+        }
+        Log.w(TAG, "startTethering failed: ${error ?: "no answer"}")
+        return if (error == TETHER_ERROR_NO_CHANGE_TETHERING_PERMISSION) {
+            ToggleResult.REFUSED
+        } else {
+            ToggleResult.FAILED
+        }
+    }
+
+    /**
+     * stopTethering(int) reports nothing, not even a refusal, so watch whether the
+     * hotspot goes off. Android 16+ refuses it for the same reason as starting, so
+     * a hotspot that stays on there counts as refused.
+     */
+    private suspend fun disableHotspot(): ToggleResult {
+        stopWifiTethering()
+        repeat(STOP_CHECKS) {
+            delay(1.seconds)
+            // An unreadable state is not evidence that the hotspot stayed on.
+            if (getHotspotState().isEnabled != true) return ToggleResult.DONE
+        }
+        Log.w(TAG, "Hotspot is still on after stopTethering")
+        return if (systemAppsOnly) {
+            ToggleResult.REFUSED
+        } else {
+            ToggleResult.FAILED
         }
     }
 
@@ -81,7 +121,7 @@ class HotspotRepository(context: Context) {
     // The callback is an interface, so a Proxy satisfies it (an OnStartTetheringCallback
     // abstract class could not be). Type 0 == TETHERING_WIFI.
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi")
-    private fun startWifiTethering() {
+    private fun startWifiTethering(outcome: CompletableDeferred<Int>) {
         val tetheringManager = appContext.getSystemService("tethering")
             ?: throw IllegalStateException("TetheringManager unavailable")
 
@@ -96,7 +136,7 @@ class HotspotRepository(context: Context) {
         val callback = Proxy.newProxyInstance(
             callbackClass.classLoader,
             arrayOf(callbackClass),
-            noopInvocationHandler
+            startCallbackHandler(outcome)
         )
 
         val startMethod = tetheringManager.javaClass.getMethod(
@@ -114,17 +154,25 @@ class HotspotRepository(context: Context) {
         stopMethod.invoke(tetheringManager, TETHERING_WIFI)
     }
 
-    // Proxy handler for the StartTetheringCallback interface. We don't act on the
-    // result here — the widget/notification re-read the true state shortly after —
-    // so callback methods (onTetheringStarted/onTetheringFailed) are no-ops.
-    private val noopInvocationHandler = InvocationHandler { proxy, method, args ->
-        when (method.name) {
-            "hashCode" -> System.identityHashCode(proxy)
-            "equals" -> proxy === args?.getOrNull(0)
-            "toString" -> "StartTetheringCallbackProxy"
-            else -> null
+    // Proxy handler for the StartTetheringCallback interface. Completes [outcome]
+    // with the TETHER_ERROR_* code, or TETHER_ERROR_NO_ERROR on success.
+    private fun startCallbackHandler(outcome: CompletableDeferred<Int>) =
+        InvocationHandler { proxy, method, args ->
+            when (method.name) {
+                "onTetheringStarted" -> {
+                    outcome.complete(TETHER_ERROR_NO_ERROR)
+                    null
+                }
+                "onTetheringFailed" -> {
+                    outcome.complete(args?.firstOrNull() as? Int ?: TETHER_ERROR_UNKNOWN)
+                    null
+                }
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.getOrNull(0)
+                "toString" -> "StartTetheringCallbackProxy"
+                else -> null
+            }
         }
-    }
 
     // "getTetheredIfaces" is the real (hidden) ConnectivityManager method name.
     // Throws if the reflection fails; the caller turns that into an "unknown"
@@ -178,17 +226,30 @@ class HotspotRepository(context: Context) {
                 try {
                     Regex(pattern)
                 } catch (e: Exception) {
-                    Log.w("HotspotRepo", "Unparseable Wi-Fi tether regex: $pattern", e)
+                    Log.w(TAG, "Unparseable Wi-Fi tether regex: $pattern", e)
                     null
                 }
             }
         } catch (e: Exception) {
-            Log.w("HotspotRepo", "Could not read tetherable Wi-Fi regexes", e)
+            Log.w(TAG, "Could not read tetherable Wi-Fi regexes", e)
             emptyList()
         }
     }
 
-    private companion object {
-        const val TETHERING_WIFI = 0
+    companion object {
+        /** Android 16 (API 36) and later normally let only system apps change the hotspot. */
+        val systemAppsOnly: Boolean
+            get() = Build.VERSION.SDK_INT >= 36
+
+        private const val TAG = "HotspotRepo"
+        private const val TETHERING_WIFI = 0
+
+        // TetheringManager.TETHER_ERROR_* values.
+        private const val TETHER_ERROR_NO_ERROR = 0
+        private const val TETHER_ERROR_NO_CHANGE_TETHERING_PERMISSION = 14
+        private const val TETHER_ERROR_UNKNOWN = -1
+
+        private val START_TIMEOUT = 10.seconds
+        private const val STOP_CHECKS = 5
     }
 }

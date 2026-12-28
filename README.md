@@ -95,6 +95,11 @@ permission. The first time you tap **Turn On/Off**, the app sends you to the
 grant screen; allow it once, then tap the widget again. (Opening the app icon
 shows a small setup screen with the current permission status.)
 
+**Android 16 and later** normally refuse the toggle even with this permission:
+they accept only `TETHER_PRIVILEGED`, which ordinary apps can't get. There the
+widget skips the grant screen, tries the toggle anyway, and opens the system
+hotspot settings if Android refuses.
+
 ## Permissions
 
 - `WRITE_SETTINGS` — required to turn tethering on/off (user-granted once)
@@ -114,12 +119,13 @@ shows a small setup screen with the current permission status.)
   in `onDisabled`
 - **ConfirmToggleActivity** — transparent dialog activity; checks WRITE_SETTINGS,
   then drives the toggle through the service (a widget tap is an allowed
-  foreground-service start context)
+  foreground-service start context). On Android 16+ it toggles directly and stays
+  open for the result, because only a visible activity can open the settings page
 - **BatteryMonitorService** — foreground service; listens for
   `ACTION_BATTERY_CHANGED` and `TETHER_STATE_CHANGED` (registered `EXPORTED` —
   both are protected system broadcasts, and `NOT_EXPORTED` makes the platform
   drop them), refreshes the widget and notification, and drives the hotspot to
-  the state the confirm dialog asked for
+  the state the confirm dialog asked for, with a message if that fails
 - **HotspotRepository** — reflects into `TetheringManager.startTethering` /
   `stopTethering` (callback supplied via a `Proxy`) and reads live state via
   `getTetheredIfaces()`
@@ -138,6 +144,9 @@ visually.
 
 ### Known limitations
 
+- On Android 13–15 the message about a failed toggle doesn't appear if the app's
+  notifications are off, because Android then hides messages from the background.
+- The Android 16 fallback has not been tried on a phone.
 - The monitor starts on the first widget tap or at boot, not when the widget is
   placed, because Android 12+ won't let a receiver start a foreground service.
   Between an app update and the next tap, readings can go stale.

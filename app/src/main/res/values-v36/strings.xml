@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_permission_body">This version of Android normally doesn\'t let apps change the hotspot, even with the “Modify system settings” permission. If the widget is refused, it opens the system hotspot settings for you.</string>
+</resources>
