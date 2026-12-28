@@ -47,6 +47,47 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Then add the widget: long-press the home screen → **Widgets** → **Hotspot
 Widget** → drag it onto a home screen.
 
+## Which build is on the phone
+
+Tap the battery side of the widget, open the app icon, or look at Android's App
+info screen. All three show the same text:
+
+| Build | Shows |
+|---|---|
+| Release | `1.1.3 build 7` |
+| Dev | `1.1.3 build 8 · 1a2b3c4` (`+` at the end: uncommitted changes) |
+| Dev, from any other clone | `1.1.3 no build number · 1a2b3c4` |
+
+Versions follow the
+[shared release conventions](https://github.com/inquinity/homebrew-tap/blob/HEAD/docs/release_conventions.md#versions-and-build-numbers).
+`Version.xcconfig` holds the next release's version and the last release's build
+number. Every APK build adds one to the build number, which is also Android's
+`versionCode`.
+
+Only one clone issues build numbers: the one on the Mac that builds for real
+phones. Mark it once, in that clone:
+
+```bash
+git config hotspotwidget.issuesBuildNumbers true
+```
+
+Its count lives in `.git/`, so keep using the same clone (its worktrees share
+the count).
+
+To release, in that clone on `main`:
+
+1. Run `scripts/bump-version.sh build`, which takes the next number and writes it
+   to `Version.xcconfig`.
+2. Commit that as `Release <version> build <n>` and add the signed tag
+   `v<version>`.
+3. Build with `./gradlew assembleRelease`. Without that tag on a clean checkout,
+   a release build shows its commit like a dev build.
+4. Run `scripts/bump-version.sh revision` and commit it as `chore: start <next>`.
+   Until then, any new code refuses to build under the released version.
+
+`scripts/ver`, `build-num`, `build-id` and `bump-version.sh` are unchanged copies
+from the tap. Change them there, not here.
+
 ## First run — one-time permission
 
 Toggling tethering requires the **WRITE_SETTINGS** (“Modify system settings”)
