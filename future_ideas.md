@@ -3,8 +3,6 @@
 ## Features to Consider Adding Later
 
 ### Display Features
-- [ ] Display hotspot name (SSID) — show which network is being broadcast
-- [ ] Show connected device count — how many devices are connected to the hotspot
 - [ ] Data usage monitoring — track estimated data consumed while hotspot is active
 
 ### Interaction Features
@@ -22,6 +20,16 @@
 - [ ] Custom update frequency — configurable refresh rate via widget settings
 - [ ] Persistent state caching — cache last known state for faster display
 - [ ] Error recovery — auto-retry on network errors
+
+### Waiting on Android Support
+Nice to have, not essential. As of Android 17, ordinary apps can't reliably read
+either value. Revisit when a new Android version makes them available.
+- [ ] Display hotspot name (SSID) — show which network is being broadcast.
+      Blocked: [`TetheringInterface.getSoftApConfiguration()`](https://developer.android.com/reference/android/net/TetheringInterface#getSoftApConfiguration())
+      (Android 16+) is only filled in for the app that supplied the hotspot
+      settings, or for holders of the system-only `NETWORK_SETTINGS` permission
+- [ ] Show connected device count — how many devices are connected to the hotspot.
+      Blocked: the client-list calls are [restricted system APIs](https://source.android.com/docs/core/connect/wifi-softap)
 
 ## Notes
 - OnePlus Nord N200 running Android 12 is the current test device
