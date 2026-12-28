@@ -12,9 +12,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.IBinder
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.altmansoftwaredesign.hotspotwidget.R
+import com.altmansoftwaredesign.hotspotwidget.model.ToggleResult
 import com.altmansoftwaredesign.hotspotwidget.repository.BatteryRepository
 import com.altmansoftwaredesign.hotspotwidget.repository.HotspotRepository
 import com.altmansoftwaredesign.hotspotwidget.widget.HotspotWidgetProvider
@@ -25,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps the widget's battery (and hotspot) reading live.
@@ -96,9 +99,17 @@ class BatteryMonitorService : Service() {
      */
     private fun applyHotspot(enable: Boolean) {
         scope.launch {
-            val repo = HotspotRepository(applicationContext)
-            if (enable) repo.enableHotspot() else repo.disableHotspot()
+            val result = HotspotRepository(applicationContext).setHotspot(enable)
             doRefresh()
+            if (result != ToggleResult.DONE) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        applicationContext,
+                        if (enable) R.string.turn_on_failed else R.string.turn_off_failed,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
 

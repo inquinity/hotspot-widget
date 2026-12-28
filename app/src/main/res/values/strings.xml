@@ -13,6 +13,11 @@
     <string name="turn_on">Turn On</string>
     <string name="turn_off">Turn Off</string>
     <string name="cancel">Cancel</string>
+    <string name="turning_on">Turning the hotspot on…</string>
+    <string name="turning_off">Turning the hotspot off…</string>
+    <string name="turn_on_failed">Couldn\'t turn the hotspot on.</string>
+    <string name="turn_off_failed">Couldn\'t turn the hotspot off.</string>
+    <string name="toggle_refused">Android doesn\'t let this app change the hotspot. Use the switch in Settings.</string>
 
     <!-- Shown when the hotspot state can't be read, so a toggle can't be offered safely. -->
     <string name="state_unavailable_title">Hotspot state unavailable</string>
